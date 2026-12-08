@@ -61,11 +61,16 @@ public final class Api {
             if (sys != null && !sys.isEmpty()) {
                 msgs.put(new JSONObject().put("role", "system").put("content", sys));
             }
-            for (Msg m : history) {
+            int from = Math.max(0, history.size() - 10);   // 只带最近 10 条，避免预填充过长
+            for (int i = from; i < history.size(); i++) {
+                Msg m = history.get(i);
                 if (m.streaming || m.error || m.role == Msg.SYS) continue;
+                String txt = m.text == null ? "" : m.text;
+                if (txt.length() > 3000) txt = txt.substring(0, 3000);   // 单条上限 3k 字符
+                if (txt.isEmpty()) continue;
                 msgs.put(new JSONObject()
                         .put("role", m.role == Msg.USER ? "user" : "assistant")
-                        .put("content", m.text));
+                        .put("content", txt));
             }
         } catch (Exception ignored) {
         }

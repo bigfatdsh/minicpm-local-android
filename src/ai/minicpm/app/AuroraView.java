@@ -41,7 +41,7 @@ public class AuroraView extends View {
                 h * (0.9f + 0.04f * (float) Math.cos(t * 0.1f)),
                 Math.max(w, h) * 0.7f, 0xFF2B5CFF, 0.10f);
 
-        if (isShown()) postInvalidateOnAnimation();
+        if (isShown()) postInvalidateDelayed(50);   // ~20fps，够用且省电
     }
 
     private void blob(Canvas c, float x, float y, float r, int color, float a) {

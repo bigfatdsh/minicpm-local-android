@@ -6,25 +6,25 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
-import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.view.WindowInsets;
-import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
-import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -32,16 +32,20 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 单 Activity：极光背景 + 自绘聊天 + 悬浮输入条。 */
+/** 单 Activity：极光 + 自绘聊天 + 会话管理。 */
 public class MainActivity extends Activity implements ChatView.Host {
 
     private ChatView chat;
     private EditText input;
-    private TextView send, modelChip, title;
+    private TextView send, modelChip, titleView;
     private View dot;
     private List<Msg> msgs = new ArrayList<>();
     private Msg live;
-    private StringBuilder liveBuf = new StringBuilder();
+    private final StringBuilder liveBuf = new StringBuilder();
+    private String sessionId;
+    private int waitSec = 0;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private Runnable ticker;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -49,110 +53,129 @@ public class MainActivity extends Activity implements ChatView.Host {
         Ui.init(this);
         getWindow().setStatusBarColor(Ui.INK);
         getWindow().setNavigationBarColor(Ui.INK);
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
 
-        FrameLayout root = new FrameLayout(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Ui.INK);
 
-        root.addView(new AuroraView(this), match());
+        View top = buildTopBar();
+        root.addView(top, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout content = new FrameLayout(this);
+        content.addView(new AuroraView(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         chat = new ChatView(this);
         chat.setHost(this);
-        root.addView(chat, match());
+        content.addView(chat, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        root.addView(column, match());
+        root.addView(buildInputBar(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        column.addView(buildTopBar());
-        column.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
-        column.addView(buildInputBar());
+        final int baseTop = top.getPaddingTop();
+        root.setOnApplyWindowInsetsListener((v, ins) -> {
+            int topIn, bottomIn;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = ins.getInsets(WindowInsets.Type.systemBars());
+                Insets ime = ins.getInsets(WindowInsets.Type.ime());
+                topIn = bars.top;
+                bottomIn = Math.max(bars.bottom, ime.bottom);
+            } else {
+                topIn = ins.getSystemWindowInsetTop();
+                bottomIn = ins.getSystemWindowInsetBottom();
+            }
+            v.setPadding(0, topIn, 0, bottomIn);
+            return ins;
+        });
 
         setContentView(root);
 
-        msgs = Store.loadChat(this);
+        sessionId = Store.currentId(this);
+        msgs = Store.load(this, sessionId);
         chat.setMessages(msgs);
+        refreshTitle();
         updateDot(false);
     }
 
-    private void applyInsets(final FrameLayout root, final LinearLayout column) {
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top, bottom;
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
-                top = bars.top;
-                bottom = bars.bottom;
-            } else {
-                top = insets.getSystemWindowInsetTop();
-                bottom = insets.getSystemWindowInsetBottom();
+    private void refreshTitle() {
+        List<Store.Session> ss = Store.list(this);
+        String t = "新对话";
+        for (Store.Session s : ss) {
+            if (s.id.equals(sessionId)) {
+                t = s.title;
+                break;
             }
-            View topBar = column.getChildAt(0);
-            topBar.setPadding(topBar.getPaddingLeft(), top + Ui.dp(8),
-                    topBar.getPaddingRight(), topBar.getPaddingBottom());
-            View inputBar = column.getChildAt(2);
-            inputBar.setPadding(inputBar.getPaddingLeft(), inputBar.getPaddingTop(),
-                    inputBar.getPaddingRight(), bottom + Ui.dp(10));
-            return insets;
-        });
+        }
+        titleView.setText(t);
     }
 
     private View buildTopBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(Ui.dp(18), 0, Ui.dp(12), Ui.dp(4));
+        bar.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(10), Ui.dp(10));
 
         dot = new View(this);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setShape(GradientDrawable.OVAL);
-        gd.setColor(Ui.ACCENT_2);
-        dot.setBackground(gd);
+        setDot(false);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(7), Ui.dp(7));
         dlp.rightMargin = Ui.dp(8);
         bar.addView(dot, dlp);
 
-        title = new TextView(this);
-        title.setText("MiniCPM");
-        title.setTextColor(Ui.TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleView = new TextView(this);
+        titleView.setText("MiniCPM");
+        titleView.setTextColor(Ui.TEXT);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setOnClickListener(v -> {
+            Ui.haptic(v, false);
+            showSessions();
+        });
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, Ui.dp(40), 1f);
+        tlp.rightMargin = Ui.dp(6);
+        bar.addView(titleView, tlp);
 
         modelChip = pill(Store.isQ4(this) ? "Q4 稳" : "Q3 快", Ui.alpha(0xFFFFFFFF, 0.07f), Ui.TEXT);
         modelChip.setOnClickListener(v -> toggleModel());
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(34));
-        clp.rightMargin = Ui.dp(8);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(40));
+        clp.rightMargin = Ui.dp(6);
         bar.addView(modelChip, clp);
 
         TextView add = pill("＋", Ui.alpha(0xFFFFFFFF, 0.07f), Ui.TEXT);
         add.setOnClickListener(v -> {
             Ui.haptic(v, false);
-            newChat();
+            newSession();
         });
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(34));
-        alp.rightMargin = Ui.dp(8);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(40));
+        alp.rightMargin = Ui.dp(6);
         bar.addView(add, alp);
 
         TextView more = pill("⋯", Ui.alpha(0xFFFFFFFF, 0.07f), Ui.TEXT);
         more.setOnClickListener(this::showMenu);
-        bar.addView(more, new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(34)));
+        bar.addView(more, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(40)));
         return bar;
     }
 
     private View buildInputBar() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(Ui.dp(14), Ui.dp(6), Ui.dp(14), 0);
+        wrap.setPadding(Ui.dp(14), Ui.dp(6), Ui.dp(14), Ui.dp(6));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.BOTTOM);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xF0161A24);
-        bg.setCornerRadius(Ui.dp(24));
+        bg.setCornerRadius(Ui.dp(26));
         bg.setStroke(Ui.dp(1), Ui.LINE);
         row.setBackground(bg);
-        row.setPadding(Ui.dp(16), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        row.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(4), Ui.dp(4));
 
         input = new EditText(this);
         input.setHint("问点什么…");
@@ -162,10 +185,9 @@ public class MainActivity extends Activity implements ChatView.Host {
         input.setBackground(null);
         input.setMaxLines(5);
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        input.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+        input.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
         input.setOnEditorActionListener((v, actionId, ev) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND) {
                 sendMessage();
@@ -177,7 +199,7 @@ public class MainActivity extends Activity implements ChatView.Host {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
 
             public void onTextChanged(CharSequence s, int a, int b, int c) {
-                send.setAlpha(s.toString().trim().isEmpty() ? 0.45f : 1f);
+                if (send != null) setSendEnabled(!s.toString().trim().isEmpty());
             }
 
             public void afterTextChanged(Editable s) { }
@@ -194,26 +216,20 @@ public class MainActivity extends Activity implements ChatView.Host {
                 new int[]{Ui.ACCENT, Ui.mix(Ui.ACCENT, Ui.ACCENT_2, 0.6f)});
         sbg.setShape(GradientDrawable.OVAL);
         send.setBackground(sbg);
-        send.setAlpha(0.45f);
+        setSendEnabled(false);
         send.setOnClickListener(v -> {
             Ui.haptic(v, false);
             if (Api.busy()) stopGeneration();
             else sendMessage();
         });
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44));
-        row.addView(send, slp);
+        row.addView(send, new LinearLayout.LayoutParams(Ui.dp(46), Ui.dp(46)));
 
-        wrap.addView(row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView note = new TextView(this);
-        note.setText("本机推理 · 数据不出手机");
-        note.setTextColor(Ui.alpha(Ui.TEXT_DIM, 0.8f));
-        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        note.setGravity(Gravity.CENTER);
-        note.setPadding(0, Ui.dp(7), 0, 0);
-        wrap.addView(note);
+        wrap.addView(row);
         return wrap;
+    }
+
+    private void setSendEnabled(boolean on) {
+        send.setAlpha(on || Api.busy() ? 1f : 0.4f);
     }
 
     private TextView pill(String text, int bgColor, int fg) {
@@ -225,19 +241,16 @@ public class MainActivity extends Activity implements ChatView.Host {
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         GradientDrawable g = new GradientDrawable();
         g.setColor(bgColor);
-        g.setCornerRadius(Ui.dp(17));
+        g.setCornerRadius(Ui.dp(20));
         g.setStroke(Ui.dp(1), Ui.LINE);
         t.setBackground(g);
         t.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
+        t.setClickable(true);
+        t.setFocusable(true);
         return t;
     }
 
-    private FrameLayout.LayoutParams match() {
-        return new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-    }
-
-    // ---------------- 行为 ----------------
+    // ---------------- 发送 ----------------
 
     private void sendMessage() {
         String text = input.getText().toString().trim();
@@ -246,18 +259,23 @@ public class MainActivity extends Activity implements ChatView.Host {
         Msg u = new Msg(Msg.USER, text);
         msgs.add(u);
         chat.add(u);
+        refreshTitle();
 
-        Msg bot = new Msg(Msg.BOT, "");
+        final Msg bot = new Msg(Msg.BOT, "");
         bot.streaming = true;
         live = bot;
         liveBuf.setLength(0);
         chat.add(bot);
 
         send.setText("■");
+        setSendEnabled(true);
         updateDot(true);
+        startTicker(bot);
+
         Api.send(this, msgs, new Api.Sink() {
             @Override
             public void onDelta(String t) {
+                stopTicker();
                 liveBuf.append(t);
                 bot.text = liveBuf.toString();
                 chat.refresh(true);
@@ -269,39 +287,105 @@ public class MainActivity extends Activity implements ChatView.Host {
 
             @Override
             public void onDone(String error) {
+                stopTicker();
                 bot.streaming = false;
                 if (error != null && !"已停止".equals(error)) {
                     bot.error = true;
                     bot.text = (liveBuf.length() > 0 ? liveBuf + "\n\n" : "") + "⚠ " + error;
+                    chat.setMessages(msgs);
                 } else if (liveBuf.length() == 0) {
-                    bot.error = true;
-                    bot.text = "⚠ 没有收到内容，请检查本机推理服务是否在运行";
-                }
-                if (liveBuf.length() == 0 && "已停止".equals(error)) {
-                    msgs.remove(bot);
-                    chat.setMessages(msgs);   // 同步移除空气泡
+                    if ("已停止".equals(error)) {
+                        msgs.remove(bot);
+                        chat.setMessages(msgs);
+                    } else {
+                        bot.error = true;
+                        bot.text = "⚠ 没有收到内容，请确认本机推理服务在运行（127.0.0.1:8080）";
+                        chat.setMessages(msgs);
+                    }
                 } else {
                     chat.refresh(true);
                 }
                 send.setText("↑");
-                send.setAlpha(input.getText().toString().trim().isEmpty() ? 0.45f : 1f);
+                setSendEnabled(!input.getText().toString().trim().isEmpty());
                 updateDot(false);
-                Store.saveChat(MainActivity.this, msgs);
+                Store.save(MainActivity.this, sessionId, msgs);
+                refreshTitle();
             }
         });
+    }
+
+    private void startTicker(final Msg bot) {
+        stopTicker();
+        waitSec = 0;
+        ticker = new Runnable() {
+            @Override
+            public void run() {
+                if (!bot.streaming || liveBuf.length() > 0) return;
+                waitSec++;
+                bot.text = "▍ 思考中 " + waitSec + "s";
+                chat.refresh(true);
+                ui.postDelayed(this, 1000);
+            }
+        };
+        ui.postDelayed(ticker, 800);
+    }
+
+    private void stopTicker() {
+        if (ticker != null) {
+            ui.removeCallbacks(ticker);
+            ticker = null;
+        }
     }
 
     private void stopGeneration() {
         Api.cancel();
     }
 
-    private void newChat() {
+    private void newSession() {
         if (Api.busy()) Api.cancel();
-        msgs.clear();
+        Store.save(this, sessionId, msgs);
+        sessionId = Store.createSession(this);
+        msgs = new ArrayList<>();
         chat.setMessages(msgs);
-        Store.clearChat(this);
-        input.setText("");
-        title.setText("MiniCPM");
+        refreshTitle();
+        Toast.makeText(this, "新对话", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showSessions() {
+        final List<Store.Session> ss = Store.list(this);
+        String[] names = new String[ss.size()];
+        for (int i = 0; i < ss.size(); i++) {
+            names[i] = (ss.get(i).id.equals(sessionId) ? "●  " : "    ") + ss.get(i).title;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("会话")
+                .setItems(names, (d, which) -> {
+                    if (Api.busy()) Api.cancel();
+                    Store.save(this, sessionId, msgs);
+                    sessionId = ss.get(which).id;
+                    Store.switchTo(this, sessionId);
+                    msgs = Store.load(this, sessionId);
+                    chat.setMessages(msgs);
+                    refreshTitle();
+                })
+                .setPositiveButton("新建", (d, w) -> newSession())
+                .setNeutralButton("删除当前", (d, w) -> confirmDelete())
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void confirmDelete() {
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setMessage("删除当前会话？不可恢复。")
+                .setPositiveButton("删除", (d, w) -> {
+                    Store.delete(this, sessionId);
+                    sessionId = Store.currentId(this);
+                    msgs = Store.load(this, sessionId);
+                    chat.setMessages(msgs);
+                    refreshTitle();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void toggleModel() {
@@ -319,8 +403,9 @@ public class MainActivity extends Activity implements ChatView.Host {
         pm.getMenu().add(0, 2, 1, "连接设置");
         pm.getMenu().add(0, 3, 2, "复制上次回答");
         pm.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == 1) showParams();
-            else if (item.getItemId() == 2) showSettings();
+            int id = item.getItemId();
+            if (id == 1) showParams();
+            else if (id == 2) showSettings();
             else copyLast();
             return true;
         });
@@ -341,7 +426,9 @@ public class MainActivity extends Activity implements ChatView.Host {
                 Store.prefs(MainActivity.this).edit().putFloat("temp", v).apply();
                 tempVal.setText("温度  " + fmt(v));
             }
+
             public void onStartTrackingTouch(SeekBar sb) { }
+
             public void onStopTrackingTouch(SeekBar sb) { }
         });
 
@@ -353,7 +440,9 @@ public class MainActivity extends Activity implements ChatView.Host {
                 Store.prefs(MainActivity.this).edit().putFloat("topP", v).apply();
                 topVal.setText("Top-P  " + fmt(v));
             }
+
             public void onStartTrackingTouch(SeekBar sb) { }
+
             public void onStopTrackingTouch(SeekBar sb) { }
         });
 
@@ -365,7 +454,9 @@ public class MainActivity extends Activity implements ChatView.Host {
                 Store.prefs(MainActivity.this).edit().putInt("maxTokens", v).apply();
                 maxVal.setText("最大生成长度  " + v);
             }
+
             public void onStartTrackingTouch(SeekBar sb) { }
+
             public void onStopTrackingTouch(SeekBar sb) { }
         });
 
@@ -441,11 +532,21 @@ public class MainActivity extends Activity implements ChatView.Host {
         sendMessage();
     }
 
-    private void updateDot(boolean busy) {
+    private void setDot(boolean busy) {
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(busy ? 0xFFFFC36B : Ui.ACCENT_2);
         dot.setBackground(g);
+    }
+
+    private void updateDot(boolean busy) {
+        setDot(busy);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Store.save(this, sessionId, msgs);
     }
 
     // ---------- 小工具 ----------

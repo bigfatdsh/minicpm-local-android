@@ -137,7 +137,7 @@ public class ChatView extends View {
         int gap = Ui.dp(14);
         int inner = Ui.dp(14);
         float maxW = widthPx * 0.86f;
-        int y = Ui.dp(96);
+        int y = Ui.dp(18);
 
         for (Msg m : msgs) {
             if (m.role == Msg.SYS) continue;
@@ -161,7 +161,8 @@ public class ChatView extends View {
             for (int i = 0; i < sl.getLineCount(); i++) {
                 tw = Math.max(tw, (int) Math.ceil(sl.getLineWidth(i)));
             }
-            int bw = Math.min((int) maxW, tw + inner * 2 + Ui.dp(2));
+            int minW = Ui.dp(m.role == Msg.USER ? 84 : 150);
+            int bw = Math.min((int) maxW, Math.max(minW, tw + inner * 2 + Ui.dp(2)));
             b.layout = StaticLayout.Builder
                     .obtain(cs, 0, cs.length(), tp, Math.max(bw - inner * 2, Ui.dp(100)))
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
@@ -176,7 +177,7 @@ public class ChatView extends View {
             y += bh + gap;
             blocks.add(b);
         }
-        contentH = y + Ui.dp(112);   // 给底部输入条留位
+        contentH = y + Ui.dp(16);
         scrollY = clamp(scrollY);
         if (toBottom && pinned) scrollY = maxScroll();
         invalidate();
@@ -346,7 +347,7 @@ public class ChatView extends View {
             y += Ui.dp(56);
         }
         tp.setTextAlign(Paint.Align.LEFT);
-        postInvalidateOnAnimation();
+        postInvalidateDelayed(120);
     }
 
     // ---------- Markdown 精简渲染 ----------
