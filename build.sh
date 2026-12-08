@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 纯 SDK 构建（无 Gradle）：aapt2 -> javac -> d8 -> zipalign -> apksigner
 set -euo pipefail
-SDK=/root/android-sdk
+SDK=${SDK:-/root/android-sdk}
 BT=$SDK/build-tools/35.0.0
 # SDK 里的 aapt2 是 x86-64，跑不了；用系统 aarch64 版
 AAPT2=${AAPT2:-/usr/bin/aapt2}
@@ -47,7 +47,11 @@ fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:minicpm5 --key-pass pass:minicpm5 \
   --out "$ROOT/build/MiniCPM.apk" "$BUILD/aligned.apk"
 
-mkdir -p /sdcard/Download/DSH-Go
-cp "$ROOT/build/MiniCPM.apk" /sdcard/Download/DSH-Go/MiniCPM.apk
-ls -lh "$ROOT/build/MiniCPM.apk" /sdcard/Download/DSH-Go/MiniCPM.apk
+if [ -d /sdcard/Download ]; then
+  mkdir -p /sdcard/Download/DSH-Go
+  cp "$ROOT/build/MiniCPM.apk" /sdcard/Download/DSH-Go/MiniCPM.apk
+  ls -lh "$ROOT/build/MiniCPM.apk" /sdcard/Download/DSH-Go/MiniCPM.apk
+else
+  ls -lh "$ROOT/build/MiniCPM.apk"
+fi
 echo "OK"
