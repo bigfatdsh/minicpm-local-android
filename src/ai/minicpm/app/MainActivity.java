@@ -279,8 +279,10 @@ public class MainActivity extends Activity implements ChatView.Host {
                 }
                 if (liveBuf.length() == 0 && "已停止".equals(error)) {
                     msgs.remove(bot);
+                    chat.setMessages(msgs);   // 同步移除空气泡
+                } else {
+                    chat.refresh(true);
                 }
-                chat.refresh(true);
                 send.setText("↑");
                 send.setAlpha(input.getText().toString().trim().isEmpty() ? 0.45f : 1f);
                 updateDot(false);
