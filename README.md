@@ -75,6 +75,12 @@ docs/BACKEND.md          本机 llama.cpp 部署与调优要点
 - [ ] 暗/亮主题切换与动态取色
 - [ ] 桌面小组件：一键问一句
 
+## 持续集成
+
+`ci/build.yml` 是一份可用的 GitHub Actions 工作流（ubuntu + aapt2 + SDK 34 构建 APK）。
+把它复制到 `.github/workflows/build.yml` 并提交即可自动出包——第一次请用网页端添加，
+因为部分 PAT 没有 `workflow` 权限，命令行推送会被 GitHub 拒绝。
+
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)。
